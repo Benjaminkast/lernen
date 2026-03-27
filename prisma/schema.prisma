@@ -1,0 +1,314 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SystemRole {
+  ADMIN
+  USER
+}
+
+enum AssignmentStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  PASSED
+  FAILED
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  PASSED
+  FAILED
+}
+
+model User {
+  id              String               @id @default(cuid())
+  email           String               @unique
+  name            String?
+  passwordHash    String?
+  role            SystemRole           @default(USER)
+  active          Boolean              @default(true)
+  preferredLangId String?
+  preferredLang   Language?            @relation("PreferredLanguage", fields: [preferredLangId], references: [id])
+  groups          UserGroupMembership[]
+  assignments     TrainingAssignment[]
+  quizAttempts    QuizAttempt[]
+  progressEntries LearningProgress[]
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  auditLogs       AuditLog[]
+}
+
+model Group {
+  id          String               @id @default(cuid())
+  key         String               @unique
+  name        String
+  users       UserGroupMembership[]
+  visibility  DocumentVisibility[]
+  assignments TrainingAssignment[]
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+}
+
+model UserGroupMembership {
+  id        String   @id @default(cuid())
+  userId    String
+  groupId   String
+  createdAt DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, groupId])
+}
+
+model Language {
+  id               String            @id @default(cuid())
+  code             String            @unique
+  label            String
+  active           Boolean           @default(true)
+  sourceDocuments  Document[]        @relation("DocumentOriginalLanguage")
+  sections         LearningSection[]
+  quizQuestions    QuizQuestion[]
+  preferredByUsers User[]            @relation("PreferredLanguage")
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+}
+
+model Document {
+  id               String               @id @default(cuid())
+  title            String
+  description      String
+  category         String
+  isActive         Boolean              @default(true)
+  isMandatory      Boolean              @default(false)
+  originalLangId   String
+  originalLanguage Language             @relation("DocumentOriginalLanguage", fields: [originalLangId], references: [id])
+  currentVersionId String?
+  currentVersion   DocumentVersion?     @relation("CurrentDocumentVersion", fields: [currentVersionId], references: [id])
+  versions         DocumentVersion[]    @relation("DocumentVersions")
+  visibilities     DocumentVisibility[]
+  trainingLinks    TrainingDocument[]
+  archivedAt       DateTime?
+  createdById      String
+  createdBy        User                 @relation(fields: [createdById], references: [id])
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+}
+
+model DocumentVersion {
+  id               String           @id @default(cuid())
+  documentId       String
+  document         Document         @relation("DocumentVersions", fields: [documentId], references: [id], onDelete: Cascade)
+  versionLabel     String
+  fileName         String
+  mimeType         String
+  storageKey       String
+  checksum         String
+  uploadedById     String
+  uploadedBy       User             @relation(fields: [uploadedById], references: [id])
+  sections         LearningSection[]
+  trainingsCurrent Document[]       @relation("CurrentDocumentVersion")
+  createdAt        DateTime         @default(now())
+
+  @@unique([documentId, versionLabel])
+}
+
+model DocumentVisibility {
+  id         String   @id @default(cuid())
+  documentId String
+  groupId    String
+  createdAt  DateTime @default(now())
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  group    Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, groupId])
+}
+
+model Training {
+  id                    String               @id @default(cuid())
+  key                   String               @unique
+  title                 String
+  description           String
+  isActive              Boolean              @default(true)
+  questionsPerSection   Int                  @default(3)
+  minPassRatePercent    Int                  @default(80)
+  maxRetryAttempts      Int                  @default(3)
+  randomizeQuestions    Boolean              @default(true)
+  documents             TrainingDocument[]
+  assignments           TrainingAssignment[]
+  createdById           String
+  createdBy             User                 @relation(fields: [createdById], references: [id])
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+}
+
+model TrainingDocument {
+  id          String   @id @default(cuid())
+  trainingId  String
+  documentId  String
+  sortOrder   Int      @default(0)
+  required    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  training Training @relation(fields: [trainingId], references: [id], onDelete: Cascade)
+  document Document @relation(fields: [documentId], references: [id], onDelete: Restrict)
+
+  @@unique([trainingId, documentId])
+}
+
+model TrainingAssignment {
+  id                String            @id @default(cuid())
+  trainingId        String
+  userId            String
+  groupId           String?
+  status            AssignmentStatus  @default(NOT_STARTED)
+  selectedLanguage  String?
+  startedAt         DateTime?
+  finishedAt        DateTime?
+  attemptCount      Int               @default(0)
+  training          Training          @relation(fields: [trainingId], references: [id], onDelete: Cascade)
+  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group             Group?            @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  progressEntries   LearningProgress[]
+  quizAttempts      QuizAttempt[]
+  remediationRounds RemediationSession[]
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  @@unique([trainingId, userId])
+}
+
+model LearningSection {
+  id                String               @id @default(cuid())
+  documentVersionId String
+  sourceTopicKey    String
+  title             String
+  body              String
+  sequence          Int
+  languageId        String
+  metadata          Json?
+  documentVersion   DocumentVersion      @relation(fields: [documentVersionId], references: [id], onDelete: Cascade)
+  language          Language             @relation(fields: [languageId], references: [id])
+  quizQuestions     QuizQuestion[]
+  progressEntries   LearningProgress[]
+  remediationRounds RemediationSession[]
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  @@unique([documentVersionId, sourceTopicKey, languageId])
+  @@index([documentVersionId, sequence])
+}
+
+model QuizQuestion {
+  id               String             @id @default(cuid())
+  sectionId        String
+  languageId       String
+  prompt           String
+  explanation      String?
+  difficulty       Int                @default(1)
+  multiSelect      Boolean            @default(false)
+  active           Boolean            @default(true)
+  section          LearningSection    @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  language         Language           @relation(fields: [languageId], references: [id])
+  answerOptions    QuizAnswerOption[]
+  attemptAnswers   QuizAttemptAnswer[]
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+}
+
+model QuizAnswerOption {
+  id          String             @id @default(cuid())
+  questionId  String
+  label       String
+  isCorrect   Boolean
+  sortOrder   Int                @default(0)
+  question    QuizQuestion       @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  givenIn     QuizAttemptAnswer[]
+
+  @@index([questionId, sortOrder])
+}
+
+model QuizAttempt {
+  id                 String              @id @default(cuid())
+  assignmentId       String
+  sectionId          String
+  userId             String
+  attemptNumber      Int
+  scorePercent       Int?
+  status             AttemptStatus       @default(IN_PROGRESS)
+  startedAt          DateTime            @default(now())
+  completedAt        DateTime?
+  assignment         TrainingAssignment  @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  section            LearningSection     @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  answers            QuizAttemptAnswer[]
+
+  @@index([assignmentId, sectionId, attemptNumber])
+}
+
+model QuizAttemptAnswer {
+  id              String           @id @default(cuid())
+  attemptId       String
+  questionId      String
+  selectedOptionId String
+  isCorrect       Boolean
+  attempt         QuizAttempt      @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question        QuizQuestion     @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  selectedOption  QuizAnswerOption @relation(fields: [selectedOptionId], references: [id], onDelete: Restrict)
+
+  @@unique([attemptId, questionId, selectedOptionId])
+}
+
+model LearningProgress {
+  id                String             @id @default(cuid())
+  assignmentId      String
+  sectionId         String
+  userId            String
+  status            AssignmentStatus   @default(IN_PROGRESS)
+  completedAt       DateTime?
+  weakTopicCount    Int                @default(0)
+  assignment        TrainingAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  section           LearningSection    @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  updatedAt         DateTime           @updatedAt
+
+  @@unique([assignmentId, sectionId])
+}
+
+model RemediationSession {
+  id                String             @id @default(cuid())
+  assignmentId      String
+  sectionId         String
+  roundNumber       Int
+  weakTopics        Json
+  remediationText   String
+  completedAt       DateTime?
+  assignment        TrainingAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  section           LearningSection    @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  createdAt         DateTime           @default(now())
+
+  @@unique([assignmentId, sectionId, roundNumber])
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  actorUserId  String
+  action       String
+  entityType   String
+  entityId     String
+  beforeState  Json?
+  afterState   Json?
+  ipAddress    String?
+  createdAt    DateTime @default(now())
+
+  actor User @relation(fields: [actorUserId], references: [id], onDelete: Cascade)
+
+  @@index([entityType, entityId])
+  @@index([action, createdAt])
+}
